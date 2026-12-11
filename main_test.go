@@ -4,12 +4,13 @@ import (
 	"bufio"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestReadPromptInput(t *testing.T) {
-	t.Run("normal line", func(t *testing.T) {
-		r := bufio.NewReader(strings.NewReader("hello world\n"))
-		got, err := readPromptInput(r)
+	t.Run("normal single line", func(t *testing.T) {
+		ch := startLineReader(bufio.NewReader(strings.NewReader("hello world\n")))
+		got, err := readPromptInput(ch, 15*time.Millisecond)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -18,14 +19,13 @@ func TestReadPromptInput(t *testing.T) {
 		}
 	})
 
-	t.Run("bracketed paste waits for enter", func(t *testing.T) {
-		raw := "\x1b[200~line one\nline two\n\x1b[201~ and more\n"
-		r := bufio.NewReader(strings.NewReader(raw))
-		got, err := readPromptInput(r)
+	t.Run("coalesces multi-line paste", func(t *testing.T) {
+		ch := startLineReader(bufio.NewReader(strings.NewReader("line one\nline two\nline three\n")))
+		got, err := readPromptInput(ch, 15*time.Millisecond)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		want := "line one\nline two\n and more"
+		want := "line one\nline two\nline three"
 		if got != want {
 			t.Fatalf("expected %q, got %q", want, got)
 		}

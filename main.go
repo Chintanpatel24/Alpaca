@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"alpaca/internal/chat"
 	"alpaca/internal/engine"
@@ -117,17 +118,14 @@ func run() int {
 	fmt.Println("Type your message and press Enter. Commands: /clear, /system, /help, /exit")
 	fmt.Println(strings.Repeat("-", 60))
 
-	// Enable bracketed paste so pasted multi-line text waits for Enter before sending.
-	fmt.Print("\x1b[?2004h")
-	defer fmt.Print("\x1b[?2004l")
-
 	client := chat.NewClient(inst.BaseURL())
 	var history []chat.Message
 	systemPrompt := strings.TrimSpace(systemFlag)
+	linesCh := startLineReader(stdin)
 
 	for {
 		fmt.Print("\nYou > ")
-		line, err := readPromptInput(stdin)
+		line, err := readPromptInput(linesCh, 20*time.Millisecond)
 		if err != nil && len(line) == 0 {
 			if errors.Is(err, io.EOF) {
 				fmt.Println("\nBye!")
@@ -306,49 +304,67 @@ func pauseIfInteractive(noArgs bool, stdin *bufio.Reader) {
 	_, _ = stdin.ReadString('\n')
 }
 
-const (
-	pasteStart = "\x1b[200~"
-	pasteEnd   = "\x1b[201~"
-)
+type lineResult struct {
+	line string
+	err  error
+}
 
-// readPromptInput reads user input until Enter (\n) outside of a bracketed
-// paste sequence, so pasting text with newlines waits for the user to press Enter.
-func readPromptInput(r *bufio.Reader) (string, error) {
-	var out strings.Builder
-	var escBuf strings.Builder
-	inPaste := false
+func startLineReader(r *bufio.Reader) <-chan lineResult {
+	ch := make(chan lineResult, 16)
+	go func() {
+		defer close(ch)
+		for {
+			line, err := r.ReadString('\n')
+			ch <- lineResult{line: line, err: err}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return ch
+}
+
+// readPromptInput reads a line from linesCh and coalesces any immediately
+// following lines that arrive within coalesceWindow (e.g., from a multi-line
+// paste) into a single prompt.
+func readPromptInput(linesCh <-chan lineResult, coalesceWindow time.Duration) (string, error) {
+	first, ok := <-linesCh
+	if !ok {
+		return "", io.EOF
+	}
+	if first.err != nil && first.line == "" {
+		return "", first.err
+	}
+
+	lines := []string{strings.TrimRight(first.line, "\r\n")}
+	if first.err != nil {
+		return lines[0], nil
+	}
+
+	timer := time.NewTimer(coalesceWindow)
+	defer timer.Stop()
 
 	for {
-		b, err := r.ReadByte()
-		if err != nil {
-			if escBuf.Len() > 0 {
-				out.WriteString(escBuf.String())
+		select {
+		case res, ok := <-linesCh:
+			if !ok {
+				return strings.Join(lines, "\n"), nil
 			}
-			return out.String(), err
-		}
-
-		if escBuf.Len() > 0 || b == '\x1b' {
-			escBuf.WriteByte(b)
-			s := escBuf.String()
-			switch {
-			case s == pasteStart:
-				inPaste = true
-				escBuf.Reset()
-			case s == pasteEnd:
-				inPaste = false
-				escBuf.Reset()
-			case strings.HasPrefix(pasteStart, s) || strings.HasPrefix(pasteEnd, s):
-				// Partial match; keep buffering escape sequence bytes.
-			default:
-				out.WriteString(s)
-				escBuf.Reset()
+			if res.line != "" {
+				lines = append(lines, strings.TrimRight(res.line, "\r\n"))
 			}
-			continue
+			if res.err != nil {
+				return strings.Join(lines, "\n"), nil
+			}
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(coalesceWindow)
+		case <-timer.C:
+			return strings.Join(lines, "\n"), nil
 		}
-
-		if b == '\n' && !inPaste {
-			return out.String(), nil
-		}
-		out.WriteByte(b)
 	}
 }
