@@ -1,1 +1,81 @@
 # Alpaca
+
+Portable, zero-install, offline terminal AI chat you can carry on a USB drive and run on **Linux** or **Windows** — **no admin / `sudo` permission required**.
+
+Each binary (`dist/linux/alpaca` and `dist/windows/alpaca.exe`) is **one standalone file** with the `llama.cpp` inference engine built right inside it.
+
+## Quick Start (USB / Any Folder)
+
+Create any folder on your computer or USB drive and put **two things** inside it:
+1. `alpaca` (Linux) or `alpaca.exe` (Windows) from `dist/`
+2. Any `.gguf` model file (e.g. `qwen2.5-3.8b-instruct.gguf` or `Qwen2.5-3B-Instruct-Q4_K_M.gguf` — ~2 GB, fits easily on a 16 GB USB)
+
+---
+
+### Linux (No `sudo` needed)
+
+1. Open your terminal in the folder containing `alpaca` and your `.gguf` model:
+   ```bash
+   chmod +x alpaca
+   ./alpaca
+   ```
+   *(If you copied `alpaca` from a FAT32/exFAT USB drive, `chmod +x alpaca` restores execute permission without `sudo`.)*
+
+2. Or start by partial model name (e.g. for `qwen2.5-3.8b-instruct.gguf`):
+   ```bash
+   ./alpaca run qwen 3.8
+   ```
+
+3. **Optional — run `alpaca` from any folder without `sudo`:**
+   ```bash
+   mkdir -p ~/.local/bin
+   cp dist/linux/alpaca ~/.local/bin/alpaca
+   chmod +x ~/.local/bin/alpaca
+   ```
+   Make sure `~/.local/bin` is in your `PATH`, then `cd` into any folder with a `.gguf` model and run:
+   ```bash
+   alpaca run qwen 3.8
+   ```
+
+---
+
+### Windows (No Admin needed)
+
+- **Double-click** `alpaca.exe` — a console window opens, auto-detects the `.gguf` model in the folder, and starts chatting.
+- Or open **CMD / PowerShell** in that folder:
+  ```cmd
+  alpaca.exe
+  alpaca.exe run qwen 3.8
+  alpaca.exe list
+  ```
+
+---
+
+## Terminal Commands & Flags
+
+```bash
+alpaca                         # Auto-detect .gguf model in the folder
+alpaca run <name or path>      # Match a model by partial name (e.g. "alpaca run qwen 3.8")
+alpaca list                    # List .gguf models in this folder
+alpaca --ctx 4096 --threads 6  # Optional tuning flags
+```
+
+Inside chat:
+- `/clear` — Clear conversation history
+- `/system <text>` — Set a system prompt (`/system clear` to remove it)
+- `/help` — Show commands
+- `/exit` — Quit Alpaca
+
+## Building from Source
+
+Single-file self-contained binaries (downloads `llama.cpp` CPU binaries and embeds them):
+```bash
+chmod +x scripts/bundle.sh
+./scripts/bundle.sh
+```
+
+Lightweight Go-only build (expects `llama-server` in the same folder or `PATH`):
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o dist/linux/alpaca .
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o dist/windows/alpaca.exe .
+```
