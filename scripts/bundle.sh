@@ -63,10 +63,13 @@ WIN_DIR="$(dirname "$WIN_SERVER")"
 cp "$WIN_SERVER" "$ASSETS_WIN/llama-server.exe"
 find "$WIN_DIR" -maxdepth 1 -type f -name '*.dll' -exec cp {} "$ASSETS_WIN/" \;
 
-echo "Building standalone single-file binaries..."
+echo "Building Linux single-file binary and Windows pre-unpacks folder..."
 cd "$ROOT_DIR"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embed -ldflags="-s -w" -o dist/linux/alpaca .
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags embed -ldflags="-s -w" -o dist/windows/alpaca.exe .
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o dist/windows/pre-unpacks/alpaca.exe .
+rm -rf "$ROOT_DIR/dist/windows/pre-unpacks/engine"
+mkdir -p "$ROOT_DIR/dist/windows/pre-unpacks/engine"
+cp "$ASSETS_WIN"/* "$ROOT_DIR/dist/windows/pre-unpacks/engine/"
 
 echo "Done!"
-ls -lh dist/linux/alpaca dist/windows/alpaca.exe
+ls -lh dist/linux/alpaca dist/windows/pre-unpacks/alpaca.exe
