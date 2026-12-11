@@ -41,13 +41,16 @@ Create any folder on your computer or USB drive and put **two things** inside it
 
 ### Windows (No Admin needed)
 
-- **Double-click** `alpaca.exe` — a console window opens, auto-detects the `.gguf` model in the folder, and starts chatting.
-- Or open **CMD / PowerShell** in that folder:
-  ```cmd
-  alpaca.exe
-  alpaca.exe run qwen 3.8
-  alpaca.exe list
-  ```
+Two ready-to-use Windows builds are included in `dist/windows/` — **no installation needed**, just copy-paste to `D:\Alpaca\` (or any folder) with your `.gguf` model:
+
+1. **`dist/windows/pre-unpacks/`** *(Go CLI + pre-unpacked `engine\`)*
+   - Contains `alpaca.exe` (~5.6 MB), `start.bat`, and the `engine\` folder (`llama-server.exe` + `.dll`s) already unpacked so nothing is extracted to `%TEMP%`.
+   - Double-click `start.bat` (auto-unblocks files without admin) or run `alpaca.exe run qwen 3.8` in CMD/PowerShell.
+2. **`dist/windows/single-static/`** *(Single static native C++ `alpaca.exe`)*
+   - One standalone `alpaca.exe` compiled statically with `llama.cpp` — **zero `.dll` files** and **zero `%TEMP%` extraction**.
+   - Copy `alpaca.exe` + your `.gguf` model into `D:\Alpaca\` and double-click `alpaca.exe` or run `alpaca.exe run qwen 3.8` in CMD/PowerShell.
+
+*(If Windows SmartScreen shows a prompt after downloading from GitHub, run `powershell -Command "Unblock-File *"` in that folder — no admin needed.)*
 
 ---
 
