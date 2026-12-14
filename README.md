@@ -8,7 +8,7 @@ Each binary (`dist/linux/alpaca` and `dist/windows/alpaca.exe`) is **one standal
 
 Create any folder on your computer or USB drive and put **two things** inside it:
 1. `alpaca` (Linux) or `alpaca.exe` (Windows) from `dist/`
-2. Any `.gguf` model file (e.g. `qwen2.5-3.8b-instruct.gguf` or `Qwen2.5-3B-Instruct-Q4_K_M.gguf` — ~2 GB, fits easily on a 16 GB USB)
+2. Any `.gguf` model file (e.g. `qwen2.5-3.8b-instruct.gguf` or `Qwen2.5-3B-Instruct-Q4_K_M.gguf` - ~2 GB, fits easily on a 16 GB USB)
 
 ---
 
@@ -26,7 +26,7 @@ Create any folder on your computer or USB drive and put **two things** inside it
    ./alpaca run qwen 3.8
    ```
 
-3. **Optional — run `alpaca` from any folder without `sudo`:**
+3. **Optional - run `alpaca` from any folder without `sudo`:**
    ```bash
    mkdir -p ~/.local/bin
    cp dist/linux/alpaca ~/.local/bin/alpaca
@@ -38,9 +38,14 @@ Create any folder on your computer or USB drive and put **two things** inside it
    ```
 
 4. **Headless OpenAI-compatible API & Tool-Calling Server (Port `7070`):**
-   On Linux, `alpaca` enables `--jinja` automatically so any GGUF model with a tool-capable chat template (e.g. Qwen2.5, Llama 3.1+, Mistral) supports native OpenAI `tools` / `tool_calls`:
+   On Linux, `alpaca` enables `--jinja` automatically so any GGUF model with a tool-capable chat template (e.g. Qwen2.5, Llama 3.1+, Mistral) supports native OpenAI `tools` / `tool_calls`.
+   Run in the folder containing your `.gguf` model (auto-detected):
    ```bash
-   ./alpaca --serve -m models/your-model.gguf -p 7070
+   ./alpaca --serve -p 7070
+   ```
+   Or specify a model file or partial name explicitly:
+   ```bash
+   ./alpaca --serve -m your-model.gguf -p 7070
    ```
    This exposes an OpenAI-compatible endpoint at `http://127.0.0.1:7070/v1` (pass `--host 0.0.0.0` to bind all interfaces). You can test tool calling directly:
    ```bash
