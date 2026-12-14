@@ -34,20 +34,29 @@ func run() int {
 		tempFlag    float64
 		nglFlag     int
 		systemFlag  string
+		serveFlag   bool
+		hostFlag    string
+		portFlag    int
 		showVersion bool
 	)
 
 	flag.StringVar(&modelFlag, "model", "", "Path to a .gguf model file")
+	flag.StringVar(&modelFlag, "m", "", "Path to a .gguf model file (shorthand)")
 	flag.IntVar(&ctxFlag, "ctx", 4096, "Context window size")
 	flag.IntVar(&threadsFlag, "threads", 0, "CPU threads (0 = auto)")
 	flag.Float64Var(&tempFlag, "temp", 0.7, "Sampling temperature")
 	flag.IntVar(&nglFlag, "ngl", -1, "GPU layers to offload (-1 = auto)")
 	flag.StringVar(&systemFlag, "system", "", "Initial system prompt")
+	flag.BoolVar(&serveFlag, "serve", false, "Run headless OpenAI-compatible HTTP server without REPL")
+	flag.StringVar(&hostFlag, "host", "127.0.0.1", "Host address to bind in --serve mode")
+	flag.IntVar(&portFlag, "port", 0, "Port to listen on (0 = auto)")
+	flag.IntVar(&portFlag, "p", 0, "Port to listen on (shorthand)")
 	flag.BoolVar(&showVersion, "version", false, "Print version and exit")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Alpaca %s - Portable offline terminal AI chat\n\n", version)
 		fmt.Fprintf(os.Stderr, "Usage:\n")
 		fmt.Fprintf(os.Stderr, "  alpaca [flags]                   Auto-detect .gguf model in folder\n")
+		fmt.Fprintf(os.Stderr, "  alpaca --serve [flags]           Start headless OpenAI-compatible HTTP server\n")
 		fmt.Fprintf(os.Stderr, "  alpaca run <name or path>        Start chat matching a model name (e.g. 'alpaca run qwen 3.8')\n")
 		fmt.Fprintf(os.Stderr, "  alpaca list                      List .gguf models in this folder\n\n")
 		fmt.Fprintf(os.Stderr, "Flags:\n")
@@ -88,7 +97,7 @@ func run() int {
 	modelPath, err := pickModel(modelFlag, exeDir, cwd, stdin)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "\nError: %v\n", err)
-		pauseIfInteractive(flag.NArg() == 0 && modelFlag == "", stdin)
+		pauseIfInteractive(!serveFlag && flag.NArg() == 0 && modelFlag == "", stdin)
 		return 1
 	}
 
@@ -99,6 +108,8 @@ func run() int {
 
 	inst, err := engine.Start(ctx, engine.Config{
 		ModelPath: modelPath,
+		Host:      hostFlag,
+		Port:      portFlag,
 		Context:   ctxFlag,
 		Threads:   threadsFlag,
 		GPULayers: nglFlag,
@@ -109,10 +120,16 @@ func run() int {
 			return 0
 		}
 		fmt.Fprintf(os.Stderr, "\nError: %v\n", err)
-		pauseIfInteractive(flag.NArg() == 0 && modelFlag == "", stdin)
+		pauseIfInteractive(!serveFlag && flag.NArg() == 0 && modelFlag == "", stdin)
 		return 1
 	}
 	defer inst.Stop()
+
+	if serveFlag {
+		fmt.Printf("Alpaca %s serving %s at %s/v1\n", version, filepath.Base(modelPath), inst.BaseURL())
+		<-ctx.Done()
+		return 0
+	}
 
 	fmt.Printf("\nAlpaca %s ready (model: %s, ctx: %d)\n", version, filepath.Base(modelPath), ctxFlag)
 	fmt.Println("Type your message and press Enter. Commands: /clear, /system, /help, /exit")

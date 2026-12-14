@@ -25,6 +25,8 @@ import (
 // Config controls how the local inference engine is started.
 type Config struct {
 	ModelPath string
+	Host      string
+	Port      int
 	Context   int
 	Threads   int
 	GPULayers int // -1 means auto/default
@@ -33,6 +35,7 @@ type Config struct {
 
 // Instance represents a running local llama-server process.
 type Instance struct {
+	Host   string
 	Port   int
 	cmd    *exec.Cmd
 	stderr *tailBuffer
@@ -41,7 +44,11 @@ type Instance struct {
 
 // BaseURL returns the local HTTP base URL for the running engine.
 func (i *Instance) BaseURL() string {
-	return fmt.Sprintf("http://127.0.0.1:%d", i.Port)
+	host := i.Host
+	if host == "" || host == "0.0.0.0" {
+		host = "127.0.0.1"
+	}
+	return fmt.Sprintf("http://%s:%d", host, i.Port)
 }
 
 // Stop terminates the background engine process cleanly.
@@ -168,9 +175,17 @@ func Start(ctx context.Context, cfg Config) (*Instance, error) {
 		return nil, err
 	}
 
-	port, err := freePort()
-	if err != nil {
-		return nil, fmt.Errorf("allocate local port: %w", err)
+	host := cfg.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
+
+	port := cfg.Port
+	if port <= 0 {
+		port, err = freePort()
+		if err != nil {
+			return nil, fmt.Errorf("allocate local port: %w", err)
+		}
 	}
 
 	threads := cfg.Threads
@@ -185,17 +200,7 @@ func Start(ctx context.Context, cfg Config) (*Instance, error) {
 		ctxSize = 4096
 	}
 
-	args := []string{
-		"-m", cfg.ModelPath,
-		"--host", "127.0.0.1",
-		"--port", strconv.Itoa(port),
-		"-c", strconv.Itoa(ctxSize),
-		"-t", strconv.Itoa(threads),
-		"--no-webui",
-	}
-	if cfg.GPULayers >= 0 {
-		args = append(args, "-ngl", strconv.Itoa(cfg.GPULayers))
-	}
+	args := buildServerArgs(cfg, host, port, ctxSize, threads)
 
 	cmd := exec.Command(binPath, args...)
 	binDir := filepath.Dir(binPath)
@@ -216,6 +221,7 @@ func Start(ctx context.Context, cfg Config) (*Instance, error) {
 	}
 
 	inst := &Instance{
+		Host:   host,
 		Port:   port,
 		cmd:    cmd,
 		stderr: stderrBuf,
@@ -230,6 +236,24 @@ func Start(ctx context.Context, cfg Config) (*Instance, error) {
 		return nil, err
 	}
 	return inst, nil
+}
+
+func buildServerArgs(cfg Config, host string, port, ctxSize, threads int) []string {
+	args := []string{
+		"-m", cfg.ModelPath,
+		"--host", host,
+		"--port", strconv.Itoa(port),
+		"-c", strconv.Itoa(ctxSize),
+		"-t", strconv.Itoa(threads),
+		"--no-webui",
+	}
+	if runtime.GOOS == "linux" {
+		args = append(args, "--jinja")
+	}
+	if cfg.GPULayers >= 0 {
+		args = append(args, "-ngl", strconv.Itoa(cfg.GPULayers))
+	}
+	return args
 }
 
 func waitReady(ctx context.Context, inst *Instance) error {
