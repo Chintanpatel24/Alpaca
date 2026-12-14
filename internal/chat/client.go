@@ -11,10 +11,38 @@ import (
 	"strings"
 )
 
+// ToolFunction describes a callable function for OpenAI-compatible tool calling.
+type ToolFunction struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Parameters  any    `json:"parameters,omitempty"`
+}
+
+// Tool describes a tool definition sent in chat completion requests.
+type Tool struct {
+	Type     string       `json:"type"`
+	Function ToolFunction `json:"function"`
+}
+
+// ToolCallFunction holds the function name and JSON-encoded arguments invoked by a model.
+type ToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// ToolCall represents a single tool invocation returned by the model.
+type ToolCall struct {
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function ToolCallFunction `json:"function"`
+}
+
 // Message represents a single chat turn.
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
 }
 
 // Client talks to the local llama-server OpenAI-compatible endpoint.
@@ -33,6 +61,7 @@ func NewClient(baseURL string) *Client {
 
 type completionRequest struct {
 	Messages    []Message `json:"messages"`
+	Tools       []Tool    `json:"tools,omitempty"`
 	Stream      bool      `json:"stream"`
 	Temperature float64   `json:"temperature"`
 }
