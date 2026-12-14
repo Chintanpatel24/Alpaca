@@ -39,7 +39,7 @@ Create any folder on your computer or USB drive and put **two things** inside it
 
 ---
 
-### Windows (No Admin needed)
+### Windows 
 
 Two ready-to-use Windows builds are included in `dist/windows/` — **no installation needed**, just copy-paste to `D:\Alpaca\` (or any folder) with your `.gguf` model:
 
