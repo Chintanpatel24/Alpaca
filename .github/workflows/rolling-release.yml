@@ -1,0 +1,77 @@
+name: Rolling Main CI
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.gitignore'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.gitignore'
+  workflow_dispatch:
+
+concurrency:
+  group: rolling-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run unit tests
+        run: go test -v ./...
+
+      - name: Build lightweight binaries (PR check)
+        if: github.event_name == 'pull_request'
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /tmp/alpaca .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o /tmp/alpaca.exe .
+
+      - name: Build bundled release binaries
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          chmod +x scripts/bundle.sh
+          ./scripts/bundle.sh
+          (cd dist/windows/pre-unpacks && zip -r ../../alpaca-windows-pre-unpacks.zip .)
+
+      - name: Publish rolling release
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f rolling "${GITHUB_SHA}"
+          git push -f origin rolling
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          NOTES="Rolling build from \`main\` commit ${GITHUB_SHA}."
+          if gh release view rolling >/dev/null 2>&1; then
+            gh release upload rolling dist/linux/alpaca dist/alpaca-windows-pre-unpacks.zip --clobber
+            gh release edit rolling --title "Rolling Release (${SHORT_SHA})" --notes "${NOTES}"
+          else
+            gh release create rolling dist/linux/alpaca dist/alpaca-windows-pre-unpacks.zip \
+              --title "Rolling Release (${SHORT_SHA})" \
+              --notes "${NOTES}" \
+              --prerelease
+          fi
