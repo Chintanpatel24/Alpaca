@@ -37,6 +37,34 @@ Create any folder on your computer or USB drive and put **two things** inside it
    alpaca run qwen 3.8
    ```
 
+4. **Headless OpenAI-compatible API & Tool-Calling Server (Port `7070`):**
+   On Linux, `alpaca` enables `--jinja` automatically so any GGUF model with a tool-capable chat template (e.g. Qwen2.5, Llama 3.1+, Mistral) supports native OpenAI `tools` / `tool_calls`:
+   ```bash
+   ./alpaca --serve -m models/your-model.gguf -p 7070
+   ```
+   This exposes an OpenAI-compatible endpoint at `http://127.0.0.1:7070/v1` (pass `--host 0.0.0.0` to bind all interfaces). You can test tool calling directly:
+   ```bash
+   curl -s http://127.0.0.1:7070/v1/chat/completions \
+     -H "Content-Type: application/json" \
+     -d '{
+       "model": "alpaca",
+       "messages": [{"role": "user", "content": "Read README.md"}],
+       "tools": [{
+         "type": "function",
+         "function": {
+           "name": "read",
+           "description": "Read a file",
+           "parameters": {
+             "type": "object",
+             "properties": {"path": {"type": "string"}},
+             "required": ["path"]
+           }
+         }
+       }],
+       "temperature": 0.1
+     }'
+   ```
+
 ---
 
 ### Windows 
@@ -60,6 +88,7 @@ Two ready-to-use Windows builds are included in `dist/windows/` - **no installat
 alpaca                         # Auto-detect .gguf model in the folder
 alpaca run <name or path>      # Match a model by partial name (e.g. "alpaca run qwen 3.8")
 alpaca list                    # List .gguf models in this folder
+alpaca --serve -p 7070         # Start headless OpenAI-compatible API server on port 7070
 alpaca --ctx 4096 --threads 6  # Optional tuning flags
 ```
 
