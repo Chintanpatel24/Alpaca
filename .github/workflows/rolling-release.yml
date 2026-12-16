@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+*'
+      - 'v[0-9]+*'
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -17,10 +20,12 @@ on:
       - 'docs/**'
       - 'LICENSE'
       - '.gitignore'
+  release:
+    types: [published]
   workflow_dispatch:
 
 concurrency:
-  group: rolling-ci-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -34,7 +39,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git clone --depth=1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
+          REF="${{ github.head_ref || github.event.release.tag_name || github.ref_name }}"
+          git clone --depth=1 --branch "${REF}" "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -51,7 +57,7 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o /tmp/alpaca.exe .
 
       - name: Build bundled release binaries
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
         run: |
           chmod +x scripts/bundle.sh
           ./scripts/bundle.sh
@@ -77,4 +83,22 @@ jobs:
               --title "Rolling Release (${SHORT_SHA})" \
               --notes "${NOTES}" \
               --prerelease
+          fi
+
+      - name: Publish tagged release binaries
+        if: (github.event_name == 'release' && github.event.release.tag_name != 'rolling') || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/tags/rolling')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.release.tag_name || github.ref_name }}"
+          ASSETS=(dist/linux/alpaca dist/alpaca-windows-pre-unpacks.zip)
+          if [ -f dist/windows/single-static/alpaca.exe ]; then
+            cp dist/windows/single-static/alpaca.exe dist/alpaca-windows-single-static.exe
+            ASSETS+=(dist/alpaca-windows-single-static.exe)
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
+          else
+            gh release create "${TAG}" "${ASSETS[@]}" --title "${TAG}" --generate-notes
           fi
