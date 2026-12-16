@@ -42,7 +42,7 @@ func run() int {
 
 	flag.StringVar(&modelFlag, "model", "", "Path to a .gguf model file")
 	flag.StringVar(&modelFlag, "m", "", "Path to a .gguf model file (shorthand)")
-	flag.IntVar(&ctxFlag, "ctx", 4096, "Context window size")
+	flag.IntVar(&ctxFlag, "ctx", 8192, "Context window size")
 	flag.IntVar(&threadsFlag, "threads", 0, "CPU threads (0 = auto)")
 	flag.Float64Var(&tempFlag, "temp", 0.7, "Sampling temperature")
 	flag.IntVar(&nglFlag, "ngl", -1, "GPU layers to offload (-1 = auto)")
@@ -132,11 +132,11 @@ func run() int {
 	}
 
 	fmt.Printf("\nAlpaca %s ready (model: %s, ctx: %d)\n", version, filepath.Base(modelPath), ctxFlag)
-	fmt.Println("Type your message and press Enter. Commands: /clear, /system, /help, /exit")
+	fmt.Println("Type your message and press Enter. Commands: /context, /clear, /system, /help, /exit")
 	fmt.Println(strings.Repeat("-", 60))
 
 	client := chat.NewClient(inst.BaseURL())
-	var history []chat.Message
+	conv := chat.NewContextWindow(ctxFlag)
 	systemPrompt := strings.TrimSpace(systemFlag)
 	linesCh := startLineReader(stdin)
 
@@ -157,7 +157,7 @@ func run() int {
 		}
 
 		if strings.HasPrefix(input, "/") {
-			done, handled := handleCommand(input, &history, &systemPrompt)
+			done, handled := handleCommand(input, conv, &systemPrompt)
 			if done {
 				fmt.Println("Bye!")
 				return 0
@@ -167,7 +167,7 @@ func run() int {
 			}
 		}
 
-		messages := buildMessages(systemPrompt, history, input)
+		messages := conv.TrimAndSummarize(ctx, client, systemPrompt, input)
 
 		fmt.Print("\nAlpaca > ")
 		reply, err := client.Stream(ctx, messages, tempFlag, func(delta string) {
@@ -184,10 +184,7 @@ func run() int {
 			continue
 		}
 
-		history = append(history,
-			chat.Message{Role: "user", Content: input},
-			chat.Message{Role: "assistant", Content: reply},
-		)
+		conv.AddTurn(input, reply)
 	}
 }
 
@@ -264,17 +261,7 @@ func displayDir(exeDir, cwd string) string {
 	return cwd
 }
 
-func buildMessages(systemPrompt string, history []chat.Message, userMsg string) []chat.Message {
-	msgs := make([]chat.Message, 0, len(history)+2)
-	if systemPrompt != "" {
-		msgs = append(msgs, chat.Message{Role: "system", Content: systemPrompt})
-	}
-	msgs = append(msgs, history...)
-	msgs = append(msgs, chat.Message{Role: "user", Content: userMsg})
-	return msgs
-}
-
-func handleCommand(input string, history *[]chat.Message, systemPrompt *string) (exit bool, handled bool) {
+func handleCommand(input string, conv *chat.ContextWindow, systemPrompt *string) (exit bool, handled bool) {
 	fields := strings.Fields(input)
 	cmd := strings.ToLower(fields[0])
 
@@ -282,8 +269,17 @@ func handleCommand(input string, history *[]chat.Message, systemPrompt *string) 
 	case "/exit", "/quit", "/q":
 		return true, true
 	case "/clear", "/reset":
-		*history = nil
+		conv.Clear()
 		fmt.Println("[Conversation cleared]")
+		return false, true
+	case "/context", "/ctx":
+		st := conv.Stats(*systemPrompt)
+		summaryNote := "off"
+		if st.HasSummary {
+			summaryNote = "active"
+		}
+		fmt.Printf("[Context: ~%d / %d tokens (reply reserve: %d), %d turns, rolling summary: %s]\n",
+			st.UsedTokens, st.MaxTokens, st.ReserveTokens, st.Turns, summaryNote)
 		return false, true
 	case "/system":
 		arg := strings.TrimSpace(strings.TrimPrefix(input, fields[0]))
@@ -304,7 +300,8 @@ func handleCommand(input string, history *[]chat.Message, systemPrompt *string) 
 		return false, true
 	case "/help", "/?":
 		fmt.Println("Commands:")
-		fmt.Println("  /clear            Clear conversation history")
+		fmt.Println("  /context          Show context window usage and session memory status")
+		fmt.Println("  /clear            Clear conversation history and session summary")
 		fmt.Println("  /system <text>    Set a system prompt ('/system clear' to remove)")
 		fmt.Println("  /exit             Quit Alpaca")
 		return false, true
