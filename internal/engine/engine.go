@@ -197,7 +197,7 @@ func Start(ctx context.Context, cfg Config) (*Instance, error) {
 	}
 	ctxSize := cfg.Context
 	if ctxSize <= 0 {
-		ctxSize = 4096
+		ctxSize = 8192
 	}
 
 	args := buildServerArgs(cfg, host, port, ctxSize, threads)

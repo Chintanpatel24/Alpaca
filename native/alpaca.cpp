@@ -189,7 +189,7 @@ static void print_usage() {
               << "  alpaca run <name or path>        Start chat matching a model name (e.g. 'alpaca run qwen 3.8')\n"
               << "  alpaca list                      List .gguf models in this folder\n\n"
               << "Flags:\n"
-              << "  --ctx N        Context window size (default 4096)\n"
+              << "  --ctx N        Context window size (default 8192)\n"
               << "  --threads N    CPU threads (0 = auto)\n"
               << "  --temp F       Sampling temperature (default 0.7)\n"
               << "  --system TEXT  Initial system prompt\n"
@@ -232,7 +232,7 @@ int main(int argc, char** argv) {
     SetConsoleCP(CP_UTF8);
 #endif
 
-    int n_ctx = 4096;
+    int n_ctx = 8192;
     int n_threads = 0;
     float temp = 0.7f;
     std::string system_prompt;
@@ -342,15 +342,20 @@ int main(int argc, char** argv) {
 
     auto sparams = llama_sampler_chain_default_params();
     llama_sampler* sampler = llama_sampler_chain_init(sparams);
+    llama_sampler_chain_add(sampler, llama_sampler_init_penalties(64, 1.1f, 0.0f, 0.0f));
+    llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40));
+    llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.95f, 1));
+    llama_sampler_chain_add(sampler, llama_sampler_init_min_p(0.05f, 1));
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(temp));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     std::cout << "\nAlpaca " << ALPACA_VERSION << " ready (model: "
               << fs::path(model_path).filename().string() << ", ctx: " << n_ctx << ")\n";
-    std::cout << "Type your message and press Enter. Commands: /clear, /system, /help, /exit\n";
+    std::cout << "Type your message and press Enter. Commands: /context, /clear, /system, /help, /exit\n";
     std::cout << std::string(60, '-') << "\n";
 
     std::vector<ChatTurn> history;
+    int last_prompt_tokens = 0;
 
     while (true) {
         std::cout << "\nYou > " << std::flush;
@@ -372,7 +377,14 @@ int main(int argc, char** argv) {
                 break;
             } else if (cmd_low == "/clear" || cmd_low == "/reset") {
                 history.clear();
+                last_prompt_tokens = 0;
                 std::cout << "[Conversation cleared]\n";
+                continue;
+            } else if (cmd_low == "/context" || cmd_low == "/ctx") {
+                int reserve = std::clamp(n_ctx / 4, 256, 1024);
+                std::cout << "[Context: " << last_prompt_tokens << " / " << n_ctx
+                          << " tokens (reply reserve: " << reserve << "), "
+                          << (history.size() / 2) << " turns]\n";
                 continue;
             } else if (cmd_low == "/system") {
                 std::string arg = trim(input.substr(cmd.size()));
@@ -392,6 +404,7 @@ int main(int argc, char** argv) {
                 continue;
             } else if (cmd_low == "/help" || cmd_low == "/?") {
                 std::cout << "Commands:\n"
+                          << "  /context          Show context window usage\n"
                           << "  /clear            Clear conversation history\n"
                           << "  /system <text>    Set a system prompt ('/system clear' to remove)\n"
                           << "  /exit             Quit Alpaca\n";
@@ -399,27 +412,45 @@ int main(int argc, char** argv) {
             }
         }
 
-        std::vector<ChatTurn> turns;
-        if (!system_prompt.empty()) {
-            turns.push_back({"system", system_prompt});
-        }
-        for (const auto& h : history) turns.push_back(h);
-        turns.push_back({"user", input});
+        const int reserve_tokens = std::clamp(n_ctx / 4, 256, 1024);
+        const int prompt_budget = std::max(128, n_ctx - reserve_tokens);
 
-        std::string prompt = format_chat(model, turns);
-        int n_prompt = -llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), nullptr, 0, true, true);
-        if (n_prompt <= 0) {
+        std::vector<llama_token> tokens;
+        while (true) {
+            std::vector<ChatTurn> turns;
+            if (!system_prompt.empty()) {
+                turns.push_back({"system", system_prompt});
+            }
+            for (const auto& h : history) turns.push_back(h);
+            turns.push_back({"user", input});
+
+            std::string prompt = format_chat(model, turns);
+            int n_prompt = -llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), nullptr, 0, true, true);
+            if (n_prompt <= 0) {
+                tokens.clear();
+                break;
+            }
+            tokens.resize(static_cast<size_t>(n_prompt));
+            if (llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), tokens.data(), static_cast<int32_t>(tokens.size()), true, true) < 0) {
+                tokens.clear();
+                break;
+            }
+            if (static_cast<int>(tokens.size()) <= prompt_budget || history.size() < 2) {
+                break;
+            }
+            // Slide context window by dropping the oldest user/assistant pair.
+            history.erase(history.begin(), history.begin() + 2);
+        }
+
+        if (tokens.empty()) {
             std::cerr << "\n[Error: failed to tokenize prompt]\n";
             continue;
         }
-        std::vector<llama_token> tokens(static_cast<size_t>(n_prompt));
-        if (llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), tokens.data(), static_cast<int32_t>(tokens.size()), true, true) < 0) {
-            std::cerr << "\n[Error: tokenization failed]\n";
-            continue;
-        }
+        last_prompt_tokens = static_cast<int>(tokens.size());
 
-        // Clear KV cache for clean multi-turn evaluation.
+        // Clear KV cache and reset sampler for clean multi-turn evaluation.
         llama_memory_clear(llama_get_memory(ctx), true);
+        llama_sampler_reset(sampler);
 
         std::cout << "\nAlpaca > " << std::flush;
         std::string reply;
@@ -440,7 +471,8 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        for (int gen = 0; gen < n_ctx; ++gen) {
+        int max_gen = std::max(1, n_ctx - static_cast<int>(tokens.size()) - 1);
+        for (int gen = 0; gen < max_gen; ++gen) {
             llama_token tok = llama_sampler_sample(sampler, ctx, -1);
             if (llama_vocab_is_eog(vocab, tok)) {
                 break;

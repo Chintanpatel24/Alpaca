@@ -60,10 +60,24 @@ func NewClient(baseURL string) *Client {
 }
 
 type completionRequest struct {
-	Messages    []Message `json:"messages"`
-	Tools       []Tool    `json:"tools,omitempty"`
-	Stream      bool      `json:"stream"`
-	Temperature float64   `json:"temperature"`
+	Messages      []Message `json:"messages"`
+	Tools         []Tool    `json:"tools,omitempty"`
+	Stream        bool      `json:"stream"`
+	Temperature   float64   `json:"temperature"`
+	MaxTokens     int       `json:"max_tokens,omitempty"`
+	RepeatPenalty float64   `json:"repeat_penalty,omitempty"`
+	RepeatLastN   int       `json:"repeat_last_n,omitempty"`
+}
+
+type completionResponse struct {
+	Choices []struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	} `json:"choices"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
 }
 
 type streamChunk struct {
@@ -77,13 +91,60 @@ type streamChunk struct {
 	} `json:"error,omitempty"`
 }
 
+// Complete sends a non-streaming chat completion request and returns the reply.
+func (c *Client) Complete(ctx context.Context, messages []Message, temp float64, maxTokens int) (string, error) {
+	payload := completionRequest{
+		Messages:      messages,
+		Stream:        false,
+		Temperature:   temp,
+		MaxTokens:     maxTokens,
+		RepeatPenalty: 1.1,
+		RepeatLastN:   64,
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("chat request failed (%s): %s", resp.Status, strings.TrimSpace(string(raw)))
+	}
+
+	var parsed completionResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1024*1024)).Decode(&parsed); err != nil {
+		return "", err
+	}
+	if parsed.Error != nil && parsed.Error.Message != "" {
+		return "", fmt.Errorf("model error: %s", parsed.Error.Message)
+	}
+	if len(parsed.Choices) == 0 {
+		return "", nil
+	}
+	return parsed.Choices[0].Message.Content, nil
+}
+
 // Stream sends the conversation history and invokes onToken for each streamed
 // text delta, returning the full assistant response.
 func (c *Client) Stream(ctx context.Context, messages []Message, temp float64, onToken func(string)) (string, error) {
 	payload := completionRequest{
-		Messages:    messages,
-		Stream:      true,
-		Temperature: temp,
+		Messages:      messages,
+		Stream:        true,
+		Temperature:   temp,
+		RepeatPenalty: 1.1,
+		RepeatLastN:   64,
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -135,6 +196,9 @@ func (c *Client) Stream(ctx context.Context, messages []Message, temp float64, o
 				if onToken != nil {
 					onToken(delta)
 				}
+				if hasRepetitionLoop(full.String()) {
+					break
+				}
 			}
 		}
 	}
@@ -143,4 +207,38 @@ func (c *Client) Stream(ctx context.Context, messages []Message, temp float64, o
 		return full.String(), err
 	}
 	return full.String(), nil
+}
+
+// hasRepetitionLoop detects degenerate consecutive repetition at the tail of
+// streamed output so a stuck model doesn't loop indefinitely.
+func hasRepetitionLoop(s string) bool {
+	const minPeriod = 12
+	const maxPeriod = 80
+	const minRepeats = 6
+
+	if len(s) < minPeriod*minRepeats {
+		return false
+	}
+	for period := minPeriod; period <= maxPeriod; period++ {
+		total := period * minRepeats
+		if len(s) < total {
+			break
+		}
+		tail := s[len(s)-total:]
+		unit := tail[len(tail)-period:]
+		if strings.TrimSpace(unit) == "" {
+			continue
+		}
+		allSame := true
+		for i := 0; i < total; i += period {
+			if tail[i:i+period] != unit {
+				allSame = false
+				break
+			}
+		}
+		if allSame {
+			return true
+		}
+	}
+	return false
 }
